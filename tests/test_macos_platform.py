@@ -666,3 +666,23 @@ class TestMacTitleBar(unittest.TestCase):
                 patch('Quartz.CGImageGetDataProvider', return_value=None):
             self.assertIsNone(_cgimage_to_bgr(object()))
 
+    def test_mac_interaction_auto_activate_waits_for_focus_handoff(self):
+        mock_window = Mock()
+        mock_window.exists = True
+        # Already frontmost -> no bring_to_front, no sleep
+        mock_window.is_frontmost.return_value = True
+        mock_capture = Mock(mac_window=mock_window)
+        interaction = MacInteraction(mock_capture)
+        with patch('ok.device.interaction_methods.mac_interaction.time.sleep') as mock_sleep:
+            interaction._auto_activate()
+        mock_window.bring_to_front.assert_not_called()
+        mock_sleep.assert_not_called()
+
+        # Not frontmost -> calls bring_to_front and waits until frontmost + settle
+        mock_window.is_frontmost.side_effect = [False, False, True]
+        mock_window.bring_to_front.return_value = True
+        with patch('ok.device.interaction_methods.mac_interaction.time.sleep') as mock_sleep:
+            interaction._auto_activate()
+        mock_window.bring_to_front.assert_called_once()
+        self.assertGreaterEqual(mock_sleep.call_count, 2)
+

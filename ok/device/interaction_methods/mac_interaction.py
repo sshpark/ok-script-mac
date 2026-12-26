@@ -135,10 +135,11 @@ class MacInteraction(BaseInteraction):
     each interaction to ensure events reach the correct window.
     """
 
-    # Minimum interval (seconds) between automatic window activations.
-    # Prevents stealing focus on every single event while still keeping
-    # the game window in front during automation.
-    _ACTIVATE_INTERVAL = 1.0
+    # Minimum interval (seconds) between repeated activation attempts when
+    # the game window is not frontmost.
+    _ACTIVATE_INTERVAL = 0.25
+    _ACTIVATE_WAIT_TIMEOUT = 0.15
+    _ACTIVATE_SETTLE_DELAY = 0.03
 
     def __init__(self, capture):
         super().__init__(capture)
@@ -169,28 +170,30 @@ class MacInteraction(BaseInteraction):
 
     def _auto_activate(self):
         """
-        Bring the game window to front if enough time has elapsed.
-
-        CGEventPost sends events to the system event queue; they are received
-        by whichever window is frontmost at the target coordinates.  Without
-        activation, clicks and keys may land on the OK-WW GUI or another app
-        instead of the game.
-
-        Throttled by _ACTIVATE_INTERVAL to avoid stealing focus on every
-        single event during rapid automation loops.
+        Bring the game window to front if it is not currently frontmost, and
+        wait briefly for macOS WindowServer focus handoff to complete so the
+        immediately following CGEventPost (especially single send_key_down
+        calls) is not dropped.
         """
-        now = time.time()
-        if now - self._last_activate_time < self._ACTIVATE_INTERVAL:
-            return
-        self._last_activate_time = now
         try:
-            if self.capture and hasattr(self.capture, 'mac_window'):
-                mac_window = self.capture.mac_window
-                # Activate only when the game window exists but is NOT the
-                # frontmost app — keyboard/mouse events would otherwise land
-                # on whichever app currently has focus.
-                if mac_window and mac_window.exists and not mac_window.is_frontmost():
-                    mac_window.bring_to_front()
+            if not (self.capture and hasattr(self.capture, 'mac_window')):
+                return
+            mac_window = self.capture.mac_window
+            if not (mac_window and mac_window.exists):
+                return
+            if mac_window.is_frontmost():
+                return
+            now = time.time()
+            if now - self._last_activate_time < self._ACTIVATE_INTERVAL:
+                return
+            self._last_activate_time = now
+            if not mac_window.bring_to_front():
+                return
+            deadline = time.time() + self._ACTIVATE_WAIT_TIMEOUT
+            while not mac_window.is_frontmost() and time.time() < deadline:
+                time.sleep(0.01)
+            if self._ACTIVATE_SETTLE_DELAY > 0:
+                time.sleep(self._ACTIVATE_SETTLE_DELAY)
         except Exception as e:
             logger.debug(f"MacInteraction _auto_activate error", e)
 

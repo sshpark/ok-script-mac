@@ -510,6 +510,17 @@ class MacWindow:
                 app = NSRunningApplication.runningApplicationWithProcessIdentifier_(self.game_pid)
                 if app:
                     app.activateWithOptions_(flag)
+                    if not self.is_frontmost():
+                        try:
+                            from ApplicationServices import (
+                                AXUIElementCreateApplication,
+                                AXUIElementSetAttributeValue,
+                                kAXFrontmostAttribute,
+                            )
+                            ax_app = AXUIElementCreateApplication(self.game_pid)
+                            AXUIElementSetAttributeValue(ax_app, kAXFrontmostAttribute, True)
+                        except Exception:
+                            pass
                     return True
 
             # 2. Fallback: match running application by keyword, ignoring ourselves
