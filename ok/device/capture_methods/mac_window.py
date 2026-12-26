@@ -398,23 +398,30 @@ class MacWindow:
     def _get_display_aspect_ratios(self):
         """Return unique active display aspect ratios (width / height)."""
         ratios = []
-        if not Quartz:
-            return ratios
+
+        def _add(dw, dh):
+            if dw > 0 and dh > 0:
+                r = dw / dh
+                if not any(abs(r - existing) < 0.002 for existing in ratios):
+                    ratios.append(r)
+
         try:
-            err, display_ids, count = Quartz.CGGetActiveDisplayList(8, None, None)
-            if err != 0 or not display_ids:
-                return ratios
-            for did in display_ids[:count]:
-                bounds = Quartz.CGDisplayBounds(did)
-                dw = float(bounds.size.width)
-                dh = float(bounds.size.height)
-                if dw > 0 and dh > 0:
-                    r = dw / dh
-                    if not any(abs(r - existing) < 0.002 for existing in ratios):
-                        ratios.append(r)
+            if AppKit is not None and hasattr(AppKit, 'NSScreen'):
+                for screen in (AppKit.NSScreen.screens() or []):
+                    frame = screen.frame()
+                    _add(float(frame.size.width), float(frame.size.height))
         except Exception as e:
             if logger:
-                logger.debug(f"MacWindow _get_display_aspect_ratios failed: {e}")
+                logger.debug(f"MacWindow NSScreen display ratios failed: {e}")
+
+        if not ratios and Quartz is not None:
+            try:
+                mid = Quartz.CGMainDisplayID()
+                bounds = Quartz.CGDisplayBounds(mid)
+                _add(float(bounds.size.width), float(bounds.size.height))
+            except Exception as e:
+                if logger:
+                    logger.debug(f"MacWindow CGMainDisplayID ratio failed: {e}")
         return ratios
 
     def _calculate_title_bar_height(self, w, h):
