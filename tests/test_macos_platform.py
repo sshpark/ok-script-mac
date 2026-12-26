@@ -547,3 +547,22 @@ class TestMacTitleBar(unittest.TestCase):
         self.assertTrue(support)
         self.assertEqual(res_str, '1280x800')
 
+    def test_top_level_lazy_exports(self):
+        from ok import (
+            MacCaptureMethod as OkMacCaptureMethod,
+            MacCaptureMethodFallback as OkMacCaptureMethodFallback,
+            MacInteraction as OkMacInteraction,
+            MacWindow as OkMacWindow,
+        )
+        from ok.device.capture_methods import (
+            MacCaptureMethod as RealMacCaptureMethod,
+            MacCaptureMethodFallback as RealMacCaptureMethodFallback,
+            MacWindow as RealMacWindow,
+        )
+        from ok.device.interaction_methods import MacInteraction as RealMacInteraction
+
+        self.assertIs(OkMacInteraction, RealMacInteraction)
+        self.assertIs(OkMacCaptureMethod, RealMacCaptureMethod)
+        self.assertIs(OkMacCaptureMethodFallback, RealMacCaptureMethodFallback)
+        self.assertIs(OkMacWindow, RealMacWindow)
+
