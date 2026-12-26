@@ -29,7 +29,12 @@ def _cgimage_to_bgr(image):
     bpr = int(Quartz.CGImageGetBytesPerRow(image))
 
     dp = Quartz.CGImageGetDataProvider(image)
-    raw = bytes(Quartz.CGDataProviderCopyData(dp))
+    if dp is None:
+        return None
+    raw_data = Quartz.CGDataProviderCopyData(dp)
+    if raw_data is None:
+        return None
+    raw = bytes(raw_data)
 
     # bytesPerRow may include padding beyond width * 4
     row_pixels = bpr // 4  # 4 bytes per pixel (BGRA)
@@ -132,6 +137,8 @@ class MacCaptureMethod(BaseCaptureMethod):
                 return None
 
             bgr = _cgimage_to_bgr(image)
+            if bgr is None:
+                return None
             if w > 0:
                 mac_window.scaling = bgr.shape[1] / w
             if need_crop_tb and tb > 0:

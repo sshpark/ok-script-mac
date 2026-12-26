@@ -85,6 +85,8 @@ class TestMacWindow(unittest.TestCase):
         window.y = 200
         window.width = 1920
         window.height = 1080
+        window.title_bar_height = 0
+        window.scaling = 1.0
 
         screen_x, screen_y = window.get_abs_cords(500, 300)
         self.assertEqual(screen_x, 600)
@@ -565,4 +567,102 @@ class TestMacTitleBar(unittest.TestCase):
         self.assertIs(OkMacCaptureMethod, RealMacCaptureMethod)
         self.assertIs(OkMacCaptureMethodFallback, RealMacCaptureMethodFallback)
         self.assertIs(OkMacWindow, RealMacWindow)
+
+    def test_title_bar_height_ax_fallback_fullscreen_and_cache(self):
+        from types import SimpleNamespace
+        import ApplicationServices as app_svc
+
+        exit_event = Mock()
+        window = MacWindow(exit_event, title="Game")
+        window.hwnd = 1404
+        window.game_pid = 84195
+
+        fake_app = object()
+        fake_win = object()
+        fake_btn = object()
+        fullscreen = {'value': False}
+        calls = {'count': 0}
+
+        def fake_copy_attr(elem, attr, _out):
+            if elem is fake_app and attr == app_svc.kAXWindowsAttribute:
+                calls['count'] += 1
+                return 0, [fake_win]
+            if elem is fake_win and attr == app_svc.kAXSizeAttribute:
+                return 0, 'win_sz'
+            if elem is fake_win and attr == 'AXFullScreen':
+                return 0, fullscreen['value']
+            if elem is fake_win and attr == app_svc.kAXPositionAttribute:
+                return 0, 'win_pos'
+            if elem is fake_win and attr == app_svc.kAXCloseButtonAttribute:
+                return 0, fake_btn
+            if elem is fake_btn and attr == app_svc.kAXPositionAttribute:
+                return 0, 'btn_pos'
+            if elem is fake_btn and attr == app_svc.kAXSizeAttribute:
+                return 0, 'btn_sz'
+            return -1, None
+
+        def fake_get_value(val, _typ, _out):
+            mapping = {
+                'win_sz': SimpleNamespace(width=756.0, height=523.0),
+                'win_pos': SimpleNamespace(x=-89.0, y=-781.0),
+                'btn_pos': SimpleNamespace(x=-81.0, y=-773.0),
+                'btn_sz': SimpleNamespace(width=16.0, height=16.0),
+            }
+            return True, mapping[val]
+
+        with patch.object(app_svc, 'AXUIElementCreateApplication', return_value=fake_app), \
+                patch.object(app_svc, 'AXUIElementCopyAttributeValue', side_effect=fake_copy_attr), \
+                patch.object(app_svc, 'AXValueGetValue', side_effect=fake_get_value):
+            # Non-16:9 / non-16:10 windowed size (756x523) falls back to AX -> 32pt
+            self.assertEqual(window._calculate_title_bar_height(756, 523), 32)
+            self.assertEqual(calls['count'], 1)
+            # Second call with same (hwnd, w, h) hits cache
+            self.assertEqual(window._calculate_title_bar_height(756, 523), 32)
+            self.assertEqual(calls['count'], 1)
+            # Fullscreen window returns 0
+            fullscreen['value'] = True
+            window._ax_tb_cache = (0, 0, 0, 0)
+            self.assertEqual(window._calculate_title_bar_height(756, 523), 0)
+
+    def test_update_mac_device_nick_is_string(self):
+        from ok.device.DeviceManager import DeviceManager
+
+        dm = DeviceManager.__new__(DeviceManager)
+        dm.mac_config = {'title': ['Wuthering Waves', '鸣潮']}
+        dm.mac_window = Mock()
+        dm.mac_window.exists = True
+        dm.mac_window.title = ['Wuthering Waves', '鸣潮']
+        dm.mac_window.hwnds = [(1404, '鸣潮', 0, 0, 0, 0, 0, 0)]
+        dm.mac_window.width = 756
+        dm.mac_window.height = 491
+        dm.device_dict = {}
+        dm.get_mac_app_path = Mock(return_value='/Applications/鸣潮.app')
+
+        with patch('ok.device.DeviceManager.sys.platform', 'darwin'):
+            imei = dm.update_mac_device()
+        self.assertEqual(imei, 'mac')
+        self.assertEqual(dm.device_dict['mac']['nick'], '鸣潮')
+        self.assertIsInstance(dm.device_dict['mac']['nick'], str)
+
+        dm.mac_window.hwnds = []
+        with patch('ok.device.DeviceManager.sys.platform', 'darwin'):
+            dm.update_mac_device()
+        self.assertEqual(dm.device_dict['mac']['nick'], 'Wuthering Waves')
+        self.assertIsInstance(dm.device_dict['mac']['nick'], str)
+
+    def test_cgimage_to_bgr_returns_none_when_data_is_none(self):
+        from ok.device.capture_methods.mac_capture import _cgimage_to_bgr
+
+        with patch('Quartz.CGImageGetWidth', return_value=100), \
+                patch('Quartz.CGImageGetHeight', return_value=100), \
+                patch('Quartz.CGImageGetBytesPerRow', return_value=400), \
+                patch('Quartz.CGImageGetDataProvider', return_value=object()), \
+                patch('Quartz.CGDataProviderCopyData', return_value=None):
+            self.assertIsNone(_cgimage_to_bgr(object()))
+
+        with patch('Quartz.CGImageGetWidth', return_value=100), \
+                patch('Quartz.CGImageGetHeight', return_value=100), \
+                patch('Quartz.CGImageGetBytesPerRow', return_value=400), \
+                patch('Quartz.CGImageGetDataProvider', return_value=None):
+            self.assertIsNone(_cgimage_to_bgr(object()))
 

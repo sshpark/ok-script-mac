@@ -74,6 +74,7 @@ class MacWindow:
         self.window_width = 0
         self.window_height = 0
         self.title_bar_height = 0
+        self._ax_tb_cache = (0, 0, 0, 0)
         self.real_x_offset = 0
         self.real_y_offset = 0
         self.real_width = 0
@@ -416,7 +417,78 @@ class MacWindow:
                 if any(abs(w / content_h - r) < 0.02 for r in candidate_ratios):
                     return tb
 
-        return 0
+        return self._detect_title_bar_height_via_ax(w, h)
+
+    def _detect_title_bar_height_via_ax(self, w, h):
+        """Measure macOS title bar height from the window's close button via Accessibility API."""
+        cache_key = (self.hwnd, w, h)
+        if self._ax_tb_cache[:3] == cache_key:
+            return self._ax_tb_cache[3]
+
+        tb = 0
+        if not self.game_pid or self.game_pid <= 0:
+            self._ax_tb_cache = (*cache_key, 0)
+            return 0
+
+        try:
+            from ApplicationServices import (
+                AXUIElementCopyAttributeValue,
+                AXUIElementCreateApplication,
+                AXValueGetValue,
+                kAXCloseButtonAttribute,
+                kAXPositionAttribute,
+                kAXSizeAttribute,
+                kAXValueCGPointType,
+                kAXValueCGSizeType,
+                kAXWindowsAttribute,
+            )
+
+            app = AXUIElementCreateApplication(self.game_pid)
+            err, windows = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, None)
+            if err != 0 or not windows:
+                self._ax_tb_cache = (*cache_key, 0)
+                return 0
+
+            target = None
+            for win in windows:
+                e_sz, sz_val = AXUIElementCopyAttributeValue(win, kAXSizeAttribute, None)
+                if e_sz == 0 and sz_val is not None:
+                    ok_sz, sz = AXValueGetValue(sz_val, kAXValueCGSizeType, None)
+                    if ok_sz and abs(sz.width - w) <= 4 and abs(sz.height - h) <= 4:
+                        target = win
+                        break
+            if target is None and len(windows) == 1:
+                target = windows[0]
+            if target is None:
+                self._ax_tb_cache = (*cache_key, 0)
+                return 0
+
+            e_fs, is_fullscreen = AXUIElementCopyAttributeValue(target, 'AXFullScreen', None)
+            if e_fs == 0 and is_fullscreen:
+                self._ax_tb_cache = (*cache_key, 0)
+                return 0
+
+            e_pos, wpos_val = AXUIElementCopyAttributeValue(target, kAXPositionAttribute, None)
+            e_btn, close_btn = AXUIElementCopyAttributeValue(target, kAXCloseButtonAttribute, None)
+            if e_pos == 0 and wpos_val is not None and e_btn == 0 and close_btn is not None:
+                ok_wp, wpos = AXValueGetValue(wpos_val, kAXValueCGPointType, None)
+                e_bp, bpos_val = AXUIElementCopyAttributeValue(close_btn, kAXPositionAttribute, None)
+                e_bs, bsz_val = AXUIElementCopyAttributeValue(close_btn, kAXSizeAttribute, None)
+                if ok_wp and e_bp == 0 and bpos_val is not None and e_bs == 0 and bsz_val is not None:
+                    ok_bp, bpos = AXValueGetValue(bpos_val, kAXValueCGPointType, None)
+                    ok_bs, bsz = AXValueGetValue(bsz_val, kAXValueCGSizeType, None)
+                    if ok_bp and ok_bs:
+                        dy = bpos.y - wpos.y
+                        if 0 < dy <= 20 and 8 <= bsz.height <= 24:
+                            measured = int(round(2 * dy + bsz.height))
+                            if 20 <= measured <= 44:
+                                tb = measured
+        except Exception as e:
+            if logger:
+                logger.debug(f"MacWindow _detect_title_bar_height_via_ax failed: {e}")
+
+        self._ax_tb_cache = (*cache_key, tb)
+        return tb
 
     def get_abs_cords(self, x, y):
         """Convert game-relative coordinates to screen coordinates."""

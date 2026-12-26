@@ -450,7 +450,11 @@ class DeviceManager:
             t = self.mac_config.get('title')
             nick = t[0] if isinstance(t, list) and t else (t if isinstance(t, str) else nick)
         if self.mac_window.exists:
-            nick = self.mac_window.title or nick
+            owner_name = self.mac_window.hwnds[0][1] if self.mac_window.hwnds else None
+            if isinstance(owner_name, str) and owner_name:
+                nick = owner_name
+            elif isinstance(self.mac_window.title, str) and self.mac_window.title:
+                nick = self.mac_window.title
 
         imei = "mac"
         app_path = self.get_mac_app_path()
