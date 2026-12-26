@@ -2,11 +2,12 @@ import unittest
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
 import ok.device.capture_methods.windows_graphics as windows_graphics_module
+from ok.capture.windows.python_wgc import PythonWGCSession
 from ok.device.capture_methods.browser import BrowserWindowAdapter
 from ok.device.capture_methods.hwnd_window import HwndWindow
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
@@ -55,15 +56,12 @@ class TestWindowsGraphicsCaptureLifecycle(unittest.TestCase):
         method.lock = threading.RLock()
         method.get_frame_lock = _ObservedRLock()
         method.exit_event = threading.Event()
-        method.frame_requested = threading.Event()
-        method.frame_event = threading.Event()
         method._frame_cancel_generation = 0
         method._hwnd_window = SimpleNamespace(exists=True, capture_target_signature='new')
         method.get_capture_hwnd = lambda: 123
         method.capture_target_signature = 'old'
-        method.frame_pool = Mock()
-        method.session = None
-        method.rtdevice = method.dxdevice = method.immediatedc = method.cputex = None
+        method.session = PythonWGCSession()
+        method.session.frame_pool = Mock()
         method.contexts = {}
         method.last_start_failure_key = 123
         method.last_start_failure_time = time.time()
@@ -71,7 +69,7 @@ class TestWindowsGraphicsCaptureLifecycle(unittest.TestCase):
 
     def test_busy_target_change_is_deferred_without_holding_capture_lock(self):
         method = self._method()
-        pool = method.frame_pool
+        pool = method.session.frame_pool
         results = []
         errors = []
 
@@ -99,13 +97,13 @@ class TestWindowsGraphicsCaptureLifecycle(unittest.TestCase):
         self.assertEqual(1, len(errors))
         self.assertIsInstance(errors[0], CaptureBusyException)
         pool.Close.assert_not_called()
-        self.assertIs(pool, method.frame_pool)
+        self.assertIs(pool, method.session.frame_pool)
 
         # Once the request owner releases its lock, the refresh can safely
         # close the old target and retry the new one.
         self.assertFalse(method.start_or_stop())
         pool.Close.assert_called_once()
-        self.assertIsNone(method.frame_pool)
+        self.assertIsNone(method.session)
 
     def test_busy_capture_reports_retryable_busy_without_entering_capture(self):
         for operation in ('start_or_stop', 'do_get_frame'):
@@ -153,6 +151,44 @@ class TestWindowsGraphicsCaptureLifecycle(unittest.TestCase):
         self.assertIsInstance(errors[0], CaptureBusyException)
         method._do_get_frame.assert_not_called()
 
+    def _hold_request_lock(self, method, release):
+        held = threading.Event()
+
+        def hold():
+            with method.get_frame_lock:
+                held.set()
+                release.wait(1)
+
+        holder = threading.Thread(target=hold, daemon=True)
+        holder.start()
+        self.assertTrue(held.wait(1))
+        return holder
+
+    def test_waiting_capture_runs_once_request_owner_releases(self):
+        method = self._method()
+        method._do_get_frame = Mock(return_value='frame')
+        release = threading.Event()
+        holder = self._hold_request_lock(method, release)
+        threading.Timer(.05, release.set).start()
+
+        self.assertEqual('frame', method.do_get_frame_wait(1))
+
+        holder.join(1)
+        method._do_get_frame.assert_called_once_with()
+
+    def test_waiting_capture_reports_busy_when_wait_expires(self):
+        method = self._method()
+        method._do_get_frame = Mock()
+        release = threading.Event()
+        holder = self._hold_request_lock(method, release)
+        try:
+            with self.assertRaises(CaptureBusyException):
+                method.do_get_frame_wait(.05)
+        finally:
+            release.set()
+            holder.join(1)
+        method._do_get_frame.assert_not_called()
+
     def test_busy_window_setter_defers_refresh(self):
         method = self._method()
         method.start_or_stop = Mock(side_effect=CaptureBusyException('busy'))
@@ -165,12 +201,12 @@ class TestWindowsGraphicsCaptureLifecycle(unittest.TestCase):
 
     def test_frame_request_can_restart_changed_target_without_deadlocking_itself(self):
         method = self._method()
-        pool = method.frame_pool
+        pool = method.session.frame_pool
 
         self.assertIsNone(method.do_get_frame())
 
         pool.Close.assert_called_once()
-        self.assertIsNone(method.frame_pool)
+        self.assertIsNone(method.session)
 
 
 class TestCaptureTargetSignature(unittest.TestCase):
@@ -261,13 +297,7 @@ class TestCaptureTargetSignature(unittest.TestCase):
 
 class TestWindowsGraphicsCaptureCallback(unittest.TestCase):
     def _method_with_frame(self, frame):
-        method = object.__new__(WindowsGraphicsCaptureMethod)
-        method.lock = threading.RLock()
-        method.get_frame_lock = threading.Lock()
-        method.exit_event = threading.Event()
-        method.frame_event = threading.Event()
-        method.frame_requested = threading.Event()
-        method._frame_cancel_generation = 0
+        method = PythonWGCSession()
         method.frame_requested.set()
         method.frame_pool = _FakeFramePool(frame)
         method.last_frame = None
@@ -329,12 +359,11 @@ class TestWindowsGraphicsCaptureGetFrame(unittest.TestCase):
         method.lock = threading.RLock()
         method.get_frame_lock = threading.Lock()
         method.exit_event = threading.Event()
-        method.frame_event = threading.Event()
-        method.frame_requested = threading.Event()
+        method.session = PythonWGCSession()
         method._frame_cancel_generation = 0
-        method.frame_pool = _FakeFramePool(frame)
-        method.last_frame = np.full((2, 2, 3), 1, dtype=np.uint8)
-        method.last_frame_time = time.time()
+        method.session.frame_pool = _FakeFramePool(frame)
+        method.session.last_frame = np.full((2, 2, 3), 1, dtype=np.uint8)
+        method.session.last_frame_time = time.time()
         method.start_or_stop = lambda: True
         method.crop_image = lambda captured: captured
         method.hwnd_window = None
@@ -345,12 +374,12 @@ class TestWindowsGraphicsCaptureGetFrame(unittest.TestCase):
         source_frame = _FakeFrame()
         method = self._method(source_frame)
         fresh = np.full((2, 2, 3), 2, dtype=np.uint8)
-        method.convert_dx_frame = lambda _frame: fresh
+        method.session.convert_dx_frame = lambda _frame: fresh
         callback_ran = threading.Event()
 
         def deliver_requested_frame():
-            if method.frame_requested.wait(1):
-                method.frame_arrived_callback()
+            if method.session.frame_requested.wait(1):
+                method.session.frame_arrived_callback()
                 callback_ran.set()
 
         producer = threading.Thread(target=deliver_requested_frame)
@@ -365,20 +394,20 @@ class TestWindowsGraphicsCaptureGetFrame(unittest.TestCase):
 
     def test_timeout_cancels_request_without_caching_a_frame(self):
         method = self._method(_FakeFrame())
-        method.last_frame = None
+        method.session.last_frame = None
 
         with patch.object(windows_graphics_module.time, 'monotonic', side_effect=[0.0, 5.0]):
             result = method.do_get_frame()
 
         self.assertIsNone(result)
-        self.assertFalse(method.frame_requested.is_set())
-        self.assertIsNone(method.last_frame)
+        self.assertFalse(method.session.frame_requested.is_set())
+        self.assertIsNone(method.session.last_frame)
 
     def test_probe_uses_outer_deadline_after_waiting_for_request_lock(self):
         method = self._method(_FakeFrame())
         method.get_frame_lock = Mock()
         method.get_frame_lock.acquire.return_value = True
-        method.frame_event.wait = Mock()
+        method.session.frame_event.wait = Mock()
 
         # The lock consumes 0.1s of the 0.25s budget. The frame loop must
         # still expire at 10.25, rather than starting a new four-second wait.
@@ -389,34 +418,34 @@ class TestWindowsGraphicsCaptureGetFrame(unittest.TestCase):
         self.assertIsNone(result)
         method.get_frame_lock.acquire.assert_called_once_with(timeout=.25)
         method.get_frame_lock.release.assert_called_once()
-        method.frame_event.wait.assert_called_once_with(.05)
-        self.assertFalse(method.frame_requested.is_set())
+        method.session.frame_event.wait.assert_called_once_with(.05)
+        self.assertFalse(method.session.frame_requested.is_set())
 
     def test_exit_event_interrupts_pending_frame_wait(self):
         method = self._method(_FakeFrame())
-        method.last_frame = None
+        method.session.last_frame = None
         result = []
         worker = threading.Thread(target=lambda: result.append(method.do_get_frame()))
         worker.start()
-        self.assertTrue(method.frame_requested.wait(1))
+        self.assertTrue(method.session.frame_requested.wait(1))
 
         method.exit_event.set()
         worker.join(.3)
 
         self.assertFalse(worker.is_alive())
         self.assertEqual([None], result)
-        self.assertFalse(method.frame_requested.is_set())
+        self.assertFalse(method.session.frame_requested.is_set())
 
     def test_repeated_requests_continue_receiving_new_frames(self):
         method = self._method(_FakeFrame())
         values = iter(range(2, 22))
-        method.convert_dx_frame = lambda _frame: np.full((2, 2, 3), next(values), dtype=np.uint8)
+        method.session.convert_dx_frame = lambda _frame: np.full((2, 2, 3), next(values), dtype=np.uint8)
 
         def deliver_frames():
             for _ in range(20):
-                if not method.frame_requested.wait(1):
+                if not method.session.frame_requested.wait(1):
                     return
-                method.frame_arrived_callback()
+                method.session.frame_arrived_callback()
 
         producer = threading.Thread(target=deliver_frames)
         producer.start()
@@ -432,30 +461,82 @@ class TestWindowsGraphicsCaptureGetFrame(unittest.TestCase):
     def test_concurrent_callers_do_not_consume_each_others_frame(self):
         method = self._method(_FakeFrame())
         values = iter((2, 3))
-        method.convert_dx_frame = lambda _frame: np.full((2, 2, 3), next(values), dtype=np.uint8)
+        method.session.convert_dx_frame = lambda _frame: np.full((2, 2, 3), next(values), dtype=np.uint8)
 
         results = []
         with patch.object(windows_graphics_module, 'composite_hwnds', side_effect=lambda captured, *_: captured):
             consumer = threading.Thread(target=lambda: results.append(method.do_get_frame()))
             consumer.start()
-            self.assertTrue(method.frame_requested.wait(1))
+            self.assertTrue(method.session.frame_requested.wait(1))
 
             # Normal consumers retry when busy without cancelling or consuming
             # the request already owned by the first caller.
             self.assertIsNone(method.get_frame())
-            self.assertTrue(method.frame_requested.is_set())
-            method.frame_arrived_callback()
+            self.assertTrue(method.session.frame_requested.is_set())
+            method.session.frame_arrived_callback()
             consumer.join(1)
             self.assertFalse(consumer.is_alive())
 
             producer = threading.Thread(target=lambda: (
-                method.frame_requested.wait(1) and method.frame_arrived_callback()))
+                method.session.frame_requested.wait(1) and method.session.frame_arrived_callback()))
             producer.start()
             results.append(method.do_get_frame())
             producer.join(1)
 
         self.assertFalse(producer.is_alive())
         self.assertEqual([2, 3], [int(result[0, 0, 0]) for result in results])
+
+    def test_one_off_capture_waits_for_executor_request_then_gets_own_frame(self):
+        method = self._method(_FakeFrame())
+        method.get_frame_lock = _ObservedRLock()
+        values = iter((2, 3))
+        # BaseCaptureMethod.get_frame() rejects frames of 10px or less.
+        method.session.convert_dx_frame = lambda _frame: np.full((20, 20, 3), next(values), dtype=np.uint8)
+        results = {}
+
+        with patch.object(windows_graphics_module, 'composite_hwnds', side_effect=lambda captured, *_: captured):
+            executor = threading.Thread(target=lambda: results.update(executor=method.do_get_frame()))
+            executor.start()
+            self.assertTrue(method.session.frame_requested.wait(1))
+
+            method.get_frame_lock.attempted.clear()
+            one_off = threading.Thread(
+                target=lambda: results.update(one_off=method.get_frame(busy_wait=1)))
+            one_off.start()
+            self.assertTrue(method.get_frame_lock.attempted.wait(1))
+
+            # The waiting caller must not consume the executor's response.
+            method.session.frame_arrived_callback()
+            executor.join(1)
+            self.assertFalse(executor.is_alive())
+
+            producer = threading.Thread(target=lambda: (
+                method.session.frame_requested.wait(1) and method.session.frame_arrived_callback()))
+            producer.start()
+            one_off.join(1)
+            producer.join(1)
+
+        self.assertFalse(one_off.is_alive())
+        self.assertEqual(2, int(results['executor'][0, 0, 0]))
+        self.assertEqual(3, int(results['one_off'][0, 0, 0]))
+
+
+class TestBrowserCaptureBusyWait(unittest.TestCase):
+    def test_waiting_capture_is_forwarded_to_browser_wgc(self):
+        from ok.device.capture_methods.browser import BrowserCaptureMethod
+        method = object.__new__(BrowserCaptureMethod)
+        method.exit_event = threading.Event()
+        method.page = Mock()
+        method.page.is_closed.return_value = False
+        method.wgc_capture = Mock()
+        method.wgc_capture.do_get_frame_wait.return_value = 'frame'
+        method.update_window_geometry = Mock(return_value=True)
+
+        self.assertEqual('frame', method.do_get_frame_wait(2))
+        self.assertEqual('frame', method.do_get_frame())
+
+        self.assertEqual([call(2), call(0)], method.wgc_capture.do_get_frame_wait.call_args_list)
+
 
 if __name__ == '__main__':
     unittest.main()

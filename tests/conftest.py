@@ -3,6 +3,14 @@ from types import ModuleType
 from unittest.mock import MagicMock
 
 if sys.platform != 'win32':
+    collect_ignore = [
+        'test_child_session.py',
+        'test_hwnd_mute.py',
+        'test_mouse_buttons.py',
+        'test_win32_window_overlays.py',
+        'test_windows_graphics_hdr.py',
+    ]
+
     class Win32Con(ModuleType):
         WM_ACTIVATE = 0x0006
         WM_SETFOCUS = 0x0007
@@ -39,6 +47,8 @@ if sys.platform != 'win32':
         MK_LBUTTON = 0x0001
 
         def __getattr__(self, name):
+            if name.startswith('__') and name.endswith('__'):
+                raise AttributeError(name)
             val = abs(hash(name)) % 65536
             setattr(self, name, val)
             return val

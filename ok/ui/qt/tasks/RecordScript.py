@@ -1,6 +1,11 @@
 import time
 
-import win32gui
+from ok.util.os_support import IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32gui
+else:
+    win32gui = None
 from pynput import mouse, keyboard
 
 from ok import og
@@ -88,7 +93,7 @@ class Recorder:
                 width = hw.real_width or hw.width
                 height = hw.real_height or hw.height
                 return self.normalize_coords(rel_x, rel_y, width, height)
-            if self.target_hwnd:
+            if self.target_hwnd and win32gui is not None:
                 # ClientToScreen with (0,0) gives the top-left of the content area in screen coordinates
                 client_pos = win32gui.ClientToScreen(self.target_hwnd, (0, 0))
                 left, top, right, bottom = win32gui.GetClientRect(self.target_hwnd)
@@ -208,8 +213,8 @@ class Recorder:
         if device is not None:
             dm = og.device_manager
             current_device_type = device.get('device')
-            interaction = dm.config.get('interaction')
-            capture = dm.config.get('capture')
+            interaction = dm.get_preferred_interaction()
+            capture = dm.get_preferred_capture()
             resolution = (dm.width, dm.height)
             
             init_lines.append("self.capture_config = {")
@@ -222,7 +227,7 @@ class Recorder:
                 exes_str = repr(exes) if len(exes) > 1 else repr(exes[0]) if exes else "''"
                 
                 hwnd_class = dm.windows_capture_config.get('hwnd_class')
-                if not hwnd_class and device.get('real_hwnd'):
+                if not hwnd_class and device.get('real_hwnd') and win32gui is not None:
                     try:
                         hwnd_class = win32gui.GetClassName(device.get('real_hwnd'))
                     except Exception:

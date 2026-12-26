@@ -184,74 +184,8 @@ class TestCursorHelpers(unittest.TestCase):
 
 
 class TestMacTitleBar(unittest.TestCase):
-    def test_base_window_system_title_bar_rect(self):
-        from PySide6.QtCore import QSize, QRect
-        from ok.ui.qt.widget.BaseWindow import BaseWindow
-
-        bw = BaseWindow.__new__(BaseWindow)
-        bw.isFullScreen = Mock(return_value=False)
-        test_size = QSize(1000, 28)
-
-        with patch('sys.platform', 'darwin'):
-            rect = bw.systemTitleBarRect(test_size)
-            self.assertEqual(rect, QRect(0, 0, 82, 28))
-            self.assertEqual(rect.x(), 0)
-
-        with patch('sys.platform', 'win32'):
-            rect = bw.systemTitleBarRect(test_size)
-            self.assertEqual(rect.x(), 1000 - 75)
-
-    def test_main_window_system_title_bar_rect(self):
-        from PySide6.QtCore import QSize, QRect
-        from ok.ui.qt.MainWindow import MainWindow
-
-        mw = MainWindow.__new__(MainWindow)
-        mw.isFullScreen = Mock(return_value=False)
-        test_size = QSize(1200, 28)
-
-        with patch('sys.platform', 'darwin'):
-            rect = mw.systemTitleBarRect(test_size)
-            self.assertEqual(rect, QRect(0, 0, 82, 28))
-
-    def test_log_window_system_title_bar_rect(self):
-        from PySide6.QtCore import QSize, QRect
-        from ok.ui.qt.start.LogWindow import LogWindow
-
-        lw = LogWindow.__new__(LogWindow)
-        lw.isFullScreen = Mock(return_value=False)
-        test_size = QSize(800, 28)
-
-        with patch('sys.platform', 'darwin'):
-            rect = lw.systemTitleBarRect(test_size)
-            self.assertEqual(rect, QRect(0, 0, 82, 28))
-
-    def test_base_window_set_title_bar_margins(self):
-        from ok.ui.qt.widget.BaseWindow import BaseWindow
-
-        bw = BaseWindow.__new__(BaseWindow)
-        mock_layout = Mock()
-        mock_title_bar = Mock()
-        mock_title_bar.hBoxLayout = mock_layout
-
-        with patch('sys.platform', 'darwin'), \
-             patch.object(BaseWindow, 'setTitleBar', BaseWindow.setTitleBar), \
-             patch('qfluentwidgets.components.widgets.frameless_window.FramelessWindow.setTitleBar'):
-            bw.setTitleBar(mock_title_bar)
-            mock_layout.setContentsMargins.assert_called_once_with(80, 0, 0, 0)
-
-    def test_start_tab_macos_device_label(self):
-        from ok.ui.qt.start.StartTab import StartTab
-
-        tab = StartTab.__new__(StartTab)
-        tab.tr = lambda s: "Mac版" if s == "Mac" else ("已断开" if s == "Disconnected" else s)
-        tab.device_list_row = -1
-        tab.device_list = Mock()
-        tab.device_list.count.return_value = 0
-        tab.filter_devices = Mock()
-        tab.start_card = Mock()
-        tab.capture_list = Mock()
-        tab.interaction_list = Mock()
-        tab.logger = Mock()
+    def test_connection_macos_device_label(self):
+        from ok.ui.qt.shell.connection import device_label
 
         mac_device = {
             'address': '',
@@ -261,59 +195,70 @@ class TestMacTitleBar(unittest.TestCase):
             'connected': False,
             'resolution': '0x0'
         }
+        label = device_label(mac_device)
+        self.assertIn("Mac", label)
+        self.assertIn("Wuthering Waves", label)
 
-        with patch('ok.og.device_manager') as mock_dm:
-            mock_dm.get_devices.return_value = [mac_device]
-            mock_dm.config = {'preferred': 'mac'}
-            tab.update_capture(finished=False)
-
-            tab.device_list.addItem.assert_called_once()
-            added_item = tab.device_list.addItem.call_args[0][0]
-            self.assertIn("Mac版 已断开: Wuthering Waves", added_item.text())
-
-    def test_select_capture_list_view_macos(self):
-        from ok.ui.qt.start.SelectCaptureListView import SelectCaptureListView
-
-        view = SelectCaptureListView.__new__(SelectCaptureListView)
-        view.count = Mock(return_value=0)
-        view.addItem = Mock()
-        view.blockSignals = Mock()
-        view.setCurrentRow = Mock()
-        view.tr = lambda s: "Mac原生截图" if s == "MacCapture" else s
+    def test_connection_capture_and_interaction_options_macos(self):
+        from ok.ui.qt.shell.connection import capture_options, interaction_options
 
         mac_device = {'device': 'macos'}
+        mock_dm = Mock()
+        mock_dm.mac_config = {'capture_method': ['MacCapture'], 'interaction': ['Mac']}
+        mock_dm.get_preferred_capture.return_value = 'MacCapture'
+        mock_dm.get_preferred_interaction.return_value = 'Mac'
 
-        with patch('ok.og.device_manager') as mock_dm:
-            mock_dm.get_preferred_device.return_value = mac_device
-            mock_dm.mac_config = {'capture_method': ['MacCapture']}
-            mock_dm.get_preferred_capture.return_value = 'MacCapture'
+        cap_opts, cap_idx, cap_names = capture_options(mock_dm, mac_device)
+        self.assertEqual(cap_names, ['MacCapture'])
+        self.assertEqual(cap_idx, 0)
+        self.assertEqual(cap_opts[0][0], 'MacCapture')
 
-            view.update_for_device()
-            view.addItem.assert_called()
-            added_item = view.addItem.call_args[0][0]
-            self.assertEqual(added_item.text(), "Mac原生截图")
+        int_opts, int_idx, int_names = interaction_options(mock_dm, mac_device)
+        self.assertEqual(int_names, ['Mac'])
+        self.assertEqual(int_idx, 0)
+        self.assertEqual(int_opts[0][0], 'Mac')
 
-    def test_select_interaction_list_view_macos(self):
-        from ok.ui.qt.start.SelectInteractionListView import SelectInteractionListView
+    def test_run_bar_connection_pill_shows_macos_chips(self):
+        from PySide6.QtWidgets import QApplication
+        from ok.ui.qt.shell.run_bar import ConnectionPill
 
-        view = SelectInteractionListView.__new__(SelectInteractionListView)
-        view.count = Mock(return_value=0)
-        view.addItem = Mock()
-        view.blockSignals = Mock()
-        view.setCurrentRow = Mock()
-        view.tr = lambda s: "Mac原生交互" if s == "Mac" else s
+        app = QApplication.instance() or QApplication([])
+        pill = ConnectionPill()
+        mock_dm = Mock()
+        mock_dm.get_preferred_device.return_value = {
+            'device': 'macos',
+            'nick': 'Wuthering Waves',
+            'connected': True,
+            'resolution': '1920x1080',
+        }
+        mock_dm.get_preferred_capture.return_value = 'MacCapture'
+        mock_dm.get_preferred_interaction.return_value = 'Mac'
 
-        mac_device = {'device': 'macos'}
+        pill.update_from(mock_dm)
+        self.assertEqual(pill.capture_chip.text(), 'MacCapture')
+        self.assertEqual(pill.interaction_chip.text(), 'Mac')
+        self.assertFalse(pill.capture_chip.isHidden())
+        self.assertFalse(pill.interaction_chip.isHidden())
+        pill.deleteLater()
 
-        with patch('ok.og.device_manager') as mock_dm:
-            mock_dm.get_preferred_device.return_value = mac_device
-            mock_dm.mac_config = {'interaction': ['Mac']}
-            mock_dm.config = {'interaction': 'Mac'}
+    def test_run_bar_hotkeys_noop_on_non_windows(self):
+        from ok.ui.qt.shell.run_bar import RunBar
 
-            view.update_for_device()
-            view.addItem.assert_called()
-            added_item = view.addItem.call_args[0][0]
-            self.assertEqual(added_item.text(), "Mac原生交互")
+        rb = RunBar.__new__(RunBar)
+        rb.handler = Mock()
+        with patch('ok.ui.qt.shell.run_bar.IS_WINDOWS', False), \
+             patch('ok.ui.qt.shell.run_bar.windll', None):
+            RunBar._rebind_hotkey('F11')
+            rb._check_hotkey()
+            rb._release_hotkey()
+            rb.handler.stop.assert_called_once()
+
+    def test_main_window_system_accent_returns_none_on_non_windows(self):
+        from ok.ui.qt.MainWindow import MainWindow
+
+        mw = MainWindow.__new__(MainWindow)
+        with patch('ok.util.os_support.IS_WINDOWS', False):
+            self.assertIsNone(mw._system_accent())
 
     def test_find_game_window_chinese_and_process_names(self):
         import threading
@@ -588,6 +533,7 @@ class TestMacTitleBar(unittest.TestCase):
         # Test TaskExecutor check_frame_and_resolution with 16:10 frame
         from ok.task.TaskExecutor import TaskExecutor
         executor = TaskExecutor.__new__(TaskExecutor)
+        executor.current_job = None
         executor.device_manager = Mock()
         import numpy as np
         frame_16_10 = np.zeros((800, 1280, 3), dtype=np.uint8)

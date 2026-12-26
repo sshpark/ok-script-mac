@@ -1,9 +1,15 @@
 from ok.task.exceptions import CaptureBusyException, CaptureException
 
+# How long a one-off capture (debug screenshot, template capture) waits for
+# another caller, usually the task executor, to finish its frame request.
+CAPTURE_BUSY_WAIT = 5.0
+
 
 class BaseCaptureMethod:
     name = "None"
     description = ""
+    # Frames only come while the game window is in front (it reads the screen, not the window).
+    foreground_only = False
 
     def __init__(self):
         self._size = (0, 0)
@@ -28,11 +34,20 @@ class BaseCaptureMethod:
         if self._size[0] == 0:
             self.get_frame()
 
-    def get_frame(self):
+    def get_frame(self, busy_wait=0):
+        """Capture a frame.
+
+        :param busy_wait: Seconds to wait when another caller owns the capture.
+            The default 0 returns None immediately. The task executor waits
+            briefly; one-off captures should wait longer.
+        """
         if self.exit_event is not None and self.exit_event.is_set():
             return
         try:
-            frame = self.do_get_frame()
+            if busy_wait > 0:
+                frame = self.do_get_frame_wait(busy_wait)
+            else:
+                frame = self.do_get_frame()
             if frame is not None:
                 if frame.shape[0] <= 10 or frame.shape[1] <= 10:
                     return None
@@ -49,10 +64,16 @@ class BaseCaptureMethod:
             raise CaptureException(str(e)) from e
 
     def __str__(self):
-        return f'{self.get_name()}_{self.width}x{self.height}'
+        # Use the last measured size: formatting for a log line must not capture a frame.
+        return f'{self.get_name()}_{self._size[0]}x{self._size[1]}'
 
     def do_get_frame(self):
         pass
+
+    def do_get_frame_wait(self, timeout):
+        # Only capture methods that can report CaptureBusyException need to
+        # override this.
+        return self.do_get_frame()
 
     def draw_rectangle(self):
         pass
@@ -78,6 +99,14 @@ class BaseWindowsCaptureMethod(BaseCaptureMethod):
     @hwnd_window.setter
     def hwnd_window(self, hwnd_window):
         self._hwnd_window = hwnd_window
+
+    def get_frame(self, busy_wait=0):
+        frame = super().get_frame(busy_wait)
+        report = getattr(self._hwnd_window, 'report_frame_size', None)
+        if frame is not None and report is not None:
+            # Lets a --resize size be restored when the game changes its window size.
+            report(frame.shape[1], frame.shape[0])
+        return frame
 
     def connected(self):
         return self._hwnd_window is not None and self._hwnd_window.exists and self._hwnd_window.hwnd > 0

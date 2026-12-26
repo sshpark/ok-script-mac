@@ -11,9 +11,11 @@ __pycache__/
 *$py.class
 
 # C extensions
+/ok/_bin/
 *.so
 *.c
 *.cpp
+!native/*.cpp
 # Distribution / packaging
 .Python
 ./config/
@@ -21,6 +23,7 @@ showcase_genshin/config/
 logs/
 **/logs/
 .venv/
+.venv-qt-tools/
 build/
 develop-eggs/
 dist/
@@ -66,3 +69,6 @@ myRes/
 pytest-cache-files-*/
 .tmp-pytest/
 tmp_install/
+
+# Installed plugins and queued update/deletion data
+/ok_import/

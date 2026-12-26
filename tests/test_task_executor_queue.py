@@ -31,6 +31,11 @@ class TestTaskExecutorQueue(unittest.TestCase):
         executor.onetime_task_queue = []
         executor.trigger_tasks = []
         executor.trigger_task_index = -1
+        executor.current_job = None
+        executor._job_queue = []
+        executor._exclusive_owner = None
+        executor.thread = None
+        executor.debug_mode = False
         return executor
 
     def test_active_sleep_uses_condition_instead_of_millisecond_polling(self):
@@ -184,6 +189,44 @@ class TestTaskExecutorQueue(unittest.TestCase):
             executor.execute()
 
         self.assertEqual(["on_run", "next_frame", "run"], events)
+
+    def test_sleep_in_child_session_does_not_hang_when_should_capture_is_false(self):
+        executor = self.make_executor([])
+        executor.reset_scene = lambda check_enabled=False: None
+        executor.check_enabled = lambda check_pause=False: None
+        executor.paused = False
+        executor.device_manager = SimpleNamespace(
+            in_child_session=True,
+            interaction=SimpleNamespace(should_capture=lambda: False),
+        )
+
+        done = threading.Event()
+        worker = threading.Thread(target=lambda: (executor.sleep(0.02), done.set()))
+        worker.start()
+        worker.join(timeout=0.5)
+
+        self.assertTrue(done.is_set())
+
+    def test_sleep_on_main_desktop_waits_while_should_capture_is_false(self):
+        executor = self.make_executor([])
+        executor.reset_scene = lambda check_enabled=False: None
+        executor.check_enabled = lambda check_pause=False: None
+        executor.paused = False
+        can_capture = False
+        executor.device_manager = SimpleNamespace(
+            in_child_session=False,
+            interaction=SimpleNamespace(should_capture=lambda: can_capture),
+        )
+
+        done = threading.Event()
+        worker = threading.Thread(target=lambda: (executor.sleep(0.01), done.set()))
+        worker.start()
+        time.sleep(0.05)
+        self.assertFalse(done.is_set())
+
+        can_capture = True
+        worker.join(timeout=0.5)
+        self.assertTrue(done.is_set())
 
 
 if __name__ == '__main__':

@@ -1,28 +1,34 @@
-import sys
+# Input back ends. Methods that work on every OS are imported unconditionally;
+# Win32 window input (PostMessage, SendInput, pydirectinput) is only imported on
+# Windows. Add another OS's input methods in its own block.
+from ok.util.os_support import IS_MACOS, IS_WINDOWS, MACOS
 
 from ok.device.interaction_methods.adb import ADBInteraction
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.browser import BrowserInteraction
 from ok.device.interaction_methods.do_nothing import DoNothingInteraction
-from ok.device.interaction_methods.keys import ADB_KEY_MAP, PYDIRECT_KEY_MAP, normalize_pydirect_key, vk_key_dict
+from ok.device.interaction_methods.keys import ADB_KEY_MAP, MAC_KEY_MAP, PYDIRECT_KEY_MAP, normalize_pydirect_key, vk_key_dict
 from ok.device.interaction_methods.pynput import PynputInteraction
 from ok.device.interaction_methods.swipe import insert_swipe
 
-if sys.platform == 'win32':
+if IS_WINDOWS:
     from ok.device.interaction_methods.foreground_post_message import ForegroundPostMessageInteraction
     from ok.device.interaction_methods.genshin import GenshinInteraction, INPUT, MOUSEINPUT, SendInput
     from ok.device.interaction_methods.post_message import PostMessageInteraction
     from ok.device.interaction_methods.pydirect import PyDirectInteraction
-    MacInteraction = None
 else:
-    ForegroundPostMessageInteraction = None
-    GenshinInteraction = None
-    INPUT = None
-    MOUSEINPUT = None
-    SendInput = None
-    PostMessageInteraction = None
-    PyDirectInteraction = None
-    if sys.platform == 'darwin':
-        from ok.device.interaction_methods.mac_interaction import MacInteraction
-    else:
-        MacInteraction = None
+    from ok.util.os_support import unsupported_class
+
+    # Stand-ins keep imports and isinstance checks working; using them raises
+    # PlatformNotSupportedError.
+    ForegroundPostMessageInteraction = unsupported_class('ForegroundPostMessageInteraction')
+    GenshinInteraction = unsupported_class('GenshinInteraction')
+    PostMessageInteraction = unsupported_class('PostMessageInteraction')
+    PyDirectInteraction = unsupported_class('PyDirectInteraction')
+
+if IS_MACOS:
+    from ok.device.interaction_methods.mac_interaction import MacInteraction
+else:
+    from ok.util.os_support import unsupported_class
+
+    MacInteraction = unsupported_class('MacInteraction', 'macOS input simulation', supported=(MACOS,))

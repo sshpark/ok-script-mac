@@ -4,13 +4,14 @@ requires = [
     "wheel",
     "requests>=2.32.3",
     "packaging>=24.0",
+    "pybind11>=3.0.1; sys_platform == 'win32'",
 ]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ok-script"
 dynamic = ["version"]
-description = "Automation with Computer Vision for Python"
+description = "Vibe Coding Automation Framework"
 readme = "README.md"
 license = { file = "LICENSE.txt" }
 requires-python = ">=3.11"
@@ -27,40 +28,37 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
 ]
 dependencies = [
-    "pywin32>=306,!=312",
-    "pyappify>=1.0.9",
+    # Win32-only packages; the core installs on macOS, Linux and Android without them.
+    "pywin32>=306,!=312; sys_platform == 'win32'",
+    # The standalone extra updates a git checkout without the PyAppify launcher.
+    "pyappify[standalone]>=1.0.30",
     "typing-extensions>=4.11.0",
     "requests>=2.32.3",
     "psutil>=6.0.0",
-    "pydirectinput==1.0.4",
-    "pycaw==20240210",
-    "mouse==0.7.1",
+    "pydirectinput==1.0.4; sys_platform == 'win32'",
+    "pycaw==20240210; sys_platform == 'win32'",
+    "mouse==0.7.1; sys_platform == 'win32'",
     "pynput>=1.8.1",
+    "mcp==2.3.0",
+    # Browser capture drives Edge/Chrome over the DevTools Protocol (ok.device.browser_cdp).
+    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]
 default = [
     "numpy>=1.26.4",
     "Pillow>=10.0",
-    "ok-d3dshot>=0.1.5",
+    "ok-d3dshot>=0.1.5; sys_platform == 'win32'",
     "OpenCC==1.2.0",
 ]
-web = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "pywebview>=5.4",
-]
 qt = [
-    "PySide6-Essentials>=6.7.0",
-    "PySideSix-Frameless-Window>=0.3.12",
-    "darkdetect>=0.8.0",
-    "PySide6-Fluent-Widgets>=1.8.3",
+    "ok-pyside-minimal>=6.12.0.post2",
 ]
 adb = [
     "adbutils>=2.2.1",
 ]
 ocr = [
-    "onnxocr-ppocrv5",
+    "onnxocr-ppocrv6",
 ]
 dev = [
     "pytest>=8.0",
@@ -76,6 +74,7 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/ok-oldking/ok-script"
 Repository = "https://github.com/ok-oldking/ok-script"
+"Agent setup" = "https://github.com/ok-oldking/ok-script/blob/master/docs/agent-setup.md"
 
 [project.scripts]
 ok = "ok.cli:main"
@@ -84,25 +83,17 @@ ok = "ok.cli:main"
 default = [
     "numpy>=1.26.4",
     "Pillow>=10.0",
-    "ok-d3dshot>=0.1.5",
+    "ok-d3dshot>=0.1.5; sys_platform == 'win32'",
     "OpenCC==1.2.0",
 ]
-web = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
-    "pywebview>=5.4",
-]
 qt = [
-    "PySide6-Essentials>=6.7.0",
-    "PySideSix-Frameless-Window>=0.3.12",
-    "darkdetect>=0.8.0",
-    "PySide6-Fluent-Widgets>=1.8.3",
+    "ok-pyside-minimal>=6.12.0.post2",
 ]
 adb = [
     "adbutils>=2.2.1",
 ]
 ocr = [
-    "onnxocr-ppocrv5",
+    "onnxocr-ppocrv6",
 ]
 dev = [
     "pytest>=8.0",
@@ -120,7 +111,16 @@ include-package-data = true
 zip-safe = false
 
 [tool.setuptools.packages.find]
-exclude = ["tests*", "docs*"]
+exclude = [
+    "tests*", "docs*", "native*", "benchmarks*", "ok._bin*",
+    "build", "build.*", "logs", "logs.*",
+]
 
 [tool.setuptools.package-data]
-"ok.ui.web" = ["static/*.html", "static/*.js", "static/*.css", "static/*.png"]
+ok = ["assets/*.png"]
+
+# Translations load from ok/ui/qt/resources.py (:/i18n); the sources it is built from stay out of the wheel.
+[tool.setuptools.exclude-package-data]
+"ok" = ["_bin/*"]
+"ok.ui.qt" = ["qt.qrc"]
+"ok.ui.qt.i18n" = ["*.ts", "*.qm"]
