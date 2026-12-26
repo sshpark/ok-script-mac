@@ -47,8 +47,17 @@ else:
     update_capture_method = unsupported_function('update_capture_method', 'Windows window capture')
     get_capture = unsupported_function('get_capture', 'Windows window capture')
     get_win_graphics_capture = unsupported_function('get_win_graphics_capture', 'Windows Graphics Capture')
+    get_mute_state = unsupported_function('get_mute_state', 'Background audio mute')
+    set_mute_state = unsupported_function('set_mute_state', 'Background audio mute')
 
 if IS_MACOS:
+    from ok.device.capture_methods.mac_audio import (
+        get_mac_mute_state,
+        get_mute_state,
+        release_all_mac_mutes,
+        set_mac_mute_state,
+        set_mute_state,
+    )
     from ok.device.capture_methods.mac_capture import MacCaptureMethod, MacCaptureMethodFallback
     from ok.device.capture_methods.mac_window import MacWindow
     from ok.device.capture_methods.update import get_mac_capture, update_mac_capture_method
@@ -60,3 +69,6 @@ else:
     MacWindow = unsupported_class('MacWindow', 'macOS window capture', supported=(MACOS,))
     get_mac_capture = unsupported_function('get_mac_capture', 'macOS window capture', supported=(MACOS,))
     update_mac_capture_method = unsupported_function('update_mac_capture_method', 'macOS window capture', supported=(MACOS,))
+    get_mac_mute_state = unsupported_function('get_mac_mute_state', 'macOS background audio mute', supported=(MACOS,))
+    set_mac_mute_state = unsupported_function('set_mac_mute_state', 'macOS background audio mute', supported=(MACOS,))
+    release_all_mac_mutes = unsupported_function('release_all_mac_mutes', 'macOS background audio mute', supported=(MACOS,))

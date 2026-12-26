@@ -52,6 +52,15 @@ class MacWindow:
         self.player_id = player_id
         self.device_manager = device_manager
         self.global_config = global_config
+        self.to_handle_mute = True
+        self.last_mute_check = 0
+        self._frontmost = False
+        self._muted_pid = 0
+        self.mute_option = None
+        if global_config is not None:
+            from ok.util.GlobalConfig import basic_options
+            self.mute_option = global_config.get_config(basic_options)
+            self.mute_option.validator = self.validate_mute_config
 
         # Window state
         self.exists = False
@@ -108,22 +117,79 @@ class MacWindow:
         self.do_update_window_size()
 
     def _update_loop(self):
-        while not self.app_exit_event.is_set() and not self.stop_event.is_set():
-            try:
-                self.do_update_window_size()
-            except Exception as e:
+        try:
+            while not self.app_exit_event.is_set() and not self.stop_event.is_set():
+                try:
+                    self.do_update_window_size()
+                except Exception as e:
+                    if logger:
+                        logger.error(f"MacWindow update error: {e}")
+                self.stop_event.wait(0.2)
+        finally:
+            self._unmute_current()
+
+    def validate_mute_config(self, key, value):
+        if key == 'Mute Game while in Background' and (self.game_pid or self._muted_pid):
+            if logger:
+                logger.info(f'validate_mute_config {value}')
+            if value:
+                self.handle_mute(value)
+            else:
                 if logger:
-                    logger.error(f"MacWindow update error: {e}")
-            self.stop_event.wait(0.2)
+                    logger.info(f'config changed unmute set_mac_mute_state {value}')
+                self._unmute_current()
+        return True, None
+
+    def _unmute_current(self):
+        target_pids = {pid for pid in (self._muted_pid, self.game_pid) if pid and pid > 0}
+        self._muted_pid = 0
+        if not target_pids:
+            return
+        try:
+            from ok.device.capture_methods.mac_audio import set_mac_mute_state
+            for pid in target_pids:
+                set_mac_mute_state(pid, 0)
+        except Exception as e:
+            if logger:
+                logger.warning(f"MacWindow unmute failed: {e}")
+
+    def handle_mute(self, mute=None):
+        if mute is None:
+            mute = bool(self.mute_option.get('Mute Game while in Background')) if self.mute_option is not None else False
+        if not self.to_handle_mute:
+            return
+        from ok.device.capture_methods.mac_audio import set_mac_mute_state
+        if not mute:
+            if self._muted_pid:
+                old_pid = self._muted_pid
+                self._muted_pid = 0
+                set_mac_mute_state(old_pid, 0)
+            return
+        if not self.game_pid:
+            return
+        if self._muted_pid and self._muted_pid != self.game_pid:
+            set_mac_mute_state(self._muted_pid, 0)
+            self._muted_pid = 0
+        self._frontmost = bool(self.visible and self.is_frontmost())
+        if self._frontmost:
+            set_mac_mute_state(self.game_pid, 0)
+            if self._muted_pid == self.game_pid:
+                self._muted_pid = 0
+        else:
+            if set_mac_mute_state(self.game_pid, 1):
+                self._muted_pid = self.game_pid
 
     def do_update_window_size(self):
         try:
             changed = False
             old_exists = self.exists
             old_visible = self.visible
+            old_pid = self.game_pid
+            old_frontmost = self._frontmost
             old_x, old_y, old_w, old_h = self.x, self.y, self.width, self.height
 
             window_id, bounds, owner_name = self._find_game_window()
+            frontmost = old_frontmost
 
             if window_id and window_id != self.hwnd:
                 self.hwnd = window_id
@@ -146,8 +212,10 @@ class MacWindow:
                 w = int(bounds.get('Width', 0))
                 h = int(bounds.get('Height', 0))
 
-                # macOS: is_foreground() checks if window is visible on screen
+                # macOS: is_foreground() checks if window is visible on screen;
+                # background muting uses is_frontmost() for active app focus.
                 visible = self.is_foreground()
+                frontmost = bool(visible and self.is_frontmost())
                 if visible != self.visible:
                     self.visible = visible
                     changed = True
@@ -184,6 +252,7 @@ class MacWindow:
 
                 if is_proc_alive:
                     # Process is still running, window is temporarily offscreen/hidden
+                    frontmost = False
                     if self.visible:
                         self.visible = False
                         changed = True
@@ -191,11 +260,29 @@ class MacWindow:
                     # Process actually terminated
                     if self.exists:
                         changed = True
+                    self._unmute_current()
+                    frontmost = False
                     self.exists = False
                     self.visible = False
                     self.hwnd = 0
                     self.hwnds = []
                     self.game_pid = 0
+
+            self._frontmost = frontmost
+            if old_pid and old_pid != self.game_pid and self._muted_pid == old_pid:
+                from ok.device.capture_methods.mac_audio import set_mac_mute_state
+                set_mac_mute_state(old_pid, 0)
+                self._muted_pid = 0
+
+            now = time.time()
+            if self.game_pid and (
+                changed
+                or frontmost != old_frontmost
+                or self.game_pid != old_pid
+                or (now - self.last_mute_check > 2)
+            ):
+                self.handle_mute()
+                self.last_mute_check = now
 
             if changed or old_exists != self.exists or old_visible != self.visible:
                 if logger:
@@ -461,6 +548,10 @@ class MacWindow:
 
     def stop(self):
         self.stop_event.set()
+        window_thread = getattr(self, 'thread', None)
+        if window_thread is not None and window_thread is not threading.current_thread():
+            window_thread.join(timeout=1)
+        self._unmute_current()
 
     def try_resize_to(self, resize_to):
         """macOS: Try resizing the game window via Accessibility API."""
