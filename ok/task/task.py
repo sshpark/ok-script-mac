@@ -1206,7 +1206,8 @@ class BaseTask(OCR):
         pass
 
     def tr(self, message):
-        return self._app.tr(message)
+        app = getattr(self, '_app', None)
+        return app.tr(message) if app is not None else message
 
     def should_trigger(self):
         if self.trigger_interval == 0:
