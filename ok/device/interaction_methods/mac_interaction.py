@@ -149,6 +149,18 @@ class MacInteraction(BaseInteraction):
         self._key_up_event_cache = {}
         self._key_down_event_cache = {}
         self._last_activate_time = 0
+        self._held_modifiers = set()
+
+    def _held_modifier_flags(self):
+        flags = 0
+        for m in self._held_modifiers:
+            flags |= MODIFIER_FLAGS.get(m, 0)
+        return flags
+
+    def _apply_held_modifiers(self, event):
+        mod_flags = self._held_modifier_flags()
+        if mod_flags and event:
+            Quartz.CGEventSetFlags(event, Quartz.CGEventGetFlags(event) | mod_flags)
 
     def _ensure_permissions(self):
         """Check and refresh accessibility permissions, throttling warning logs."""
@@ -261,12 +273,15 @@ class MacInteraction(BaseInteraction):
         self._auto_activate()
         keys = self._parse_keys(key)
         for k in keys:
-            self._send_single_key(k, is_down=True)
+            if k in MODIFIER_FLAGS:
+                self._held_modifiers.add(k)
+            self._send_single_key(k, is_down=True, extra_flags=self._held_modifier_flags())
 
     def send_key_up(self, key):
         keys = self._parse_keys(key)
         for k in reversed(keys):
-            self._send_single_key(k, is_down=False)
+            self._held_modifiers.discard(k)
+            self._send_single_key(k, is_down=False, extra_flags=self._held_modifier_flags())
 
     def move(self, x, y, down_btn=0):
         """Move cursor to position (x, y) in game coordinates."""
@@ -276,6 +291,7 @@ class MacInteraction(BaseInteraction):
             event = Quartz.CGEventCreateMouseEvent(
                 None, Quartz.kCGEventMouseMoved, (abs_x, abs_y), 0
             )
+            self._apply_held_modifiers(event)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event)
         except Exception as e:
             logger.error(f"MacInteraction move: {x},{y} -> {abs_x},{abs_y}", e)
@@ -316,11 +332,13 @@ class MacInteraction(BaseInteraction):
             event_down = Quartz.CGEventCreateMouseEvent(None, btn_down, (abs_x, abs_y), mouse_btn)
             if key == "middle" and hasattr(Quartz, 'kCGMouseEventButtonNumber'):
                 Quartz.CGEventSetIntegerValueField(event_down, Quartz.kCGMouseEventButtonNumber, btn_number)
+            self._apply_held_modifiers(event_down)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event_down)
             time.sleep(down_time)
             event_up = Quartz.CGEventCreateMouseEvent(None, btn_up, (abs_x, abs_y), mouse_btn)
             if key == "middle" and hasattr(Quartz, 'kCGMouseEventButtonNumber'):
                 Quartz.CGEventSetIntegerValueField(event_up, Quartz.kCGMouseEventButtonNumber, btn_number)
+            self._apply_held_modifiers(event_up)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event_up)
         except Exception as e:
             logger.error(f"MacInteraction click: {x},{y} -> {abs_x},{abs_y}", e)
@@ -348,6 +366,7 @@ class MacInteraction(BaseInteraction):
             event = Quartz.CGEventCreateMouseEvent(None, btn, (abs_x, abs_y), mouse_btn)
             if key == "middle" and hasattr(Quartz, 'kCGMouseEventButtonNumber'):
                 Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventButtonNumber, btn_number)
+            self._apply_held_modifiers(event)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event)
         except Exception as e:
             logger.error(f"MacInteraction mouse_down: {x},{y}", e)
@@ -375,6 +394,7 @@ class MacInteraction(BaseInteraction):
             event_up = Quartz.CGEventCreateMouseEvent(None, btn, (abs_x, abs_y), mouse_btn)
             if key == "middle" and hasattr(Quartz, 'kCGMouseEventButtonNumber'):
                 Quartz.CGEventSetIntegerValueField(event_up, Quartz.kCGMouseEventButtonNumber, btn_number)
+            self._apply_held_modifiers(event_up)
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, event_up)
         except Exception as e:
             logger.error(f"MacInteraction mouse_up", e)

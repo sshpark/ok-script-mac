@@ -75,6 +75,7 @@ class MacWindow:
         self.window_height = 0
         self.title_bar_height = 0
         self._ax_tb_cache = (0, 0, 0, 0)
+        self._last_known_tb = {}
         self.real_x_offset = 0
         self.real_y_offset = 0
         self.real_width = 0
@@ -394,8 +395,30 @@ class MacWindow:
         self.game_pid = int(best.get('kCGWindowOwnerPID', 0))
         return best['kCGWindowNumber'], bounds, owner
 
+    def _get_display_aspect_ratios(self):
+        """Return unique active display aspect ratios (width / height)."""
+        ratios = []
+        if not Quartz:
+            return ratios
+        try:
+            err, display_ids, count = Quartz.CGGetActiveDisplayList(8, None, None)
+            if err != 0 or not display_ids:
+                return ratios
+            for did in display_ids[:count]:
+                bounds = Quartz.CGDisplayBounds(did)
+                dw = float(bounds.size.width)
+                dh = float(bounds.size.height)
+                if dw > 0 and dh > 0:
+                    r = dw / dh
+                    if not any(abs(r - existing) < 0.002 for existing in ratios):
+                        ratios.append(r)
+        except Exception as e:
+            if logger:
+                logger.debug(f"MacWindow _get_display_aspect_ratios failed: {e}")
+        return ratios
+
     def _calculate_title_bar_height(self, w, h):
-        """Deduce macOS title bar height so the content area matches supported aspect ratios."""
+        """Deduce macOS title bar height so the content area matches supported or display aspect ratios."""
         if w <= 0 or h <= 0:
             return 0
         candidate_ratios = [16 / 9, 16 / 10]
@@ -406,7 +429,11 @@ class MacWindow:
             elif isinstance(sr, (int, float)):
                 candidate_ratios = [float(sr)]
 
-        # If window aspect ratio already matches a supported ratio within 2%, no title bar
+        for dr in self._get_display_aspect_ratios():
+            if not any(abs(dr - existing) < 0.002 for existing in candidate_ratios):
+                candidate_ratios.append(dr)
+
+        # If window aspect ratio already matches a supported/display ratio within 2%, no title bar
         if any(abs(w / h - r) < 0.02 for r in candidate_ratios):
             return 0
 
@@ -415,6 +442,8 @@ class MacWindow:
             if h > tb:
                 content_h = h - tb
                 if any(abs(w / content_h - r) < 0.02 for r in candidate_ratios):
+                    if self.hwnd:
+                        self._last_known_tb[self.hwnd] = tb
                     return tb
 
         return self._detect_title_bar_height_via_ax(w, h)
@@ -426,9 +455,9 @@ class MacWindow:
             return self._ax_tb_cache[3]
 
         tb = 0
+        authoritative = False
         if not self.game_pid or self.game_pid <= 0:
-            self._ax_tb_cache = (*cache_key, 0)
-            return 0
+            return self._last_known_tb.get(self.hwnd, 0)
 
         try:
             from ApplicationServices import (
@@ -437,6 +466,7 @@ class MacWindow:
                 AXValueGetValue,
                 kAXCloseButtonAttribute,
                 kAXPositionAttribute,
+                kAXRoleAttribute,
                 kAXSizeAttribute,
                 kAXValueCGPointType,
                 kAXValueCGSizeType,
@@ -446,49 +476,61 @@ class MacWindow:
             app = AXUIElementCreateApplication(self.game_pid)
             err, windows = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, None)
             if err != 0 or not windows:
-                self._ax_tb_cache = (*cache_key, 0)
-                return 0
+                return self._last_known_tb.get(self.hwnd, 0)
+
+            real_windows = []
+            for win in windows:
+                e_role, role = AXUIElementCopyAttributeValue(win, kAXRoleAttribute, None)
+                if e_role == 0 and role not in (None, 'AXWindow'):
+                    continue
+                real_windows.append(win)
+            if not real_windows:
+                return self._last_known_tb.get(self.hwnd, 0)
 
             target = None
-            for win in windows:
+            for win in real_windows:
                 e_sz, sz_val = AXUIElementCopyAttributeValue(win, kAXSizeAttribute, None)
                 if e_sz == 0 and sz_val is not None:
                     ok_sz, sz = AXValueGetValue(sz_val, kAXValueCGSizeType, None)
                     if ok_sz and abs(sz.width - w) <= 4 and abs(sz.height - h) <= 4:
                         target = win
                         break
-            if target is None and len(windows) == 1:
-                target = windows[0]
+            if target is None and len(real_windows) == 1:
+                target = real_windows[0]
             if target is None:
-                self._ax_tb_cache = (*cache_key, 0)
-                return 0
+                return self._last_known_tb.get(self.hwnd, 0)
 
             e_fs, is_fullscreen = AXUIElementCopyAttributeValue(target, 'AXFullScreen', None)
             if e_fs == 0 and is_fullscreen:
-                self._ax_tb_cache = (*cache_key, 0)
-                return 0
-
-            e_pos, wpos_val = AXUIElementCopyAttributeValue(target, kAXPositionAttribute, None)
-            e_btn, close_btn = AXUIElementCopyAttributeValue(target, kAXCloseButtonAttribute, None)
-            if e_pos == 0 and wpos_val is not None and e_btn == 0 and close_btn is not None:
-                ok_wp, wpos = AXValueGetValue(wpos_val, kAXValueCGPointType, None)
-                e_bp, bpos_val = AXUIElementCopyAttributeValue(close_btn, kAXPositionAttribute, None)
-                e_bs, bsz_val = AXUIElementCopyAttributeValue(close_btn, kAXSizeAttribute, None)
-                if ok_wp and e_bp == 0 and bpos_val is not None and e_bs == 0 and bsz_val is not None:
-                    ok_bp, bpos = AXValueGetValue(bpos_val, kAXValueCGPointType, None)
-                    ok_bs, bsz = AXValueGetValue(bsz_val, kAXValueCGSizeType, None)
-                    if ok_bp and ok_bs:
-                        dy = bpos.y - wpos.y
-                        if 0 < dy <= 20 and 8 <= bsz.height <= 24:
-                            measured = int(round(2 * dy + bsz.height))
-                            if 20 <= measured <= 44:
-                                tb = measured
+                tb = 0
+                authoritative = True
+            else:
+                e_pos, wpos_val = AXUIElementCopyAttributeValue(target, kAXPositionAttribute, None)
+                e_btn, close_btn = AXUIElementCopyAttributeValue(target, kAXCloseButtonAttribute, None)
+                if e_pos == 0 and wpos_val is not None and e_btn == 0 and close_btn is not None:
+                    ok_wp, wpos = AXValueGetValue(wpos_val, kAXValueCGPointType, None)
+                    e_bp, bpos_val = AXUIElementCopyAttributeValue(close_btn, kAXPositionAttribute, None)
+                    e_bs, bsz_val = AXUIElementCopyAttributeValue(close_btn, kAXSizeAttribute, None)
+                    if ok_wp and e_bp == 0 and bpos_val is not None and e_bs == 0 and bsz_val is not None:
+                        ok_bp, bpos = AXValueGetValue(bpos_val, kAXValueCGPointType, None)
+                        ok_bs, bsz = AXValueGetValue(bsz_val, kAXValueCGSizeType, None)
+                        if ok_bp and ok_bs:
+                            dy = bpos.y - wpos.y
+                            if 0 < dy <= 20 and 8 <= bsz.height <= 24:
+                                measured = int(round(2 * dy + bsz.height))
+                                if 20 <= measured <= 44:
+                                    tb = measured
+                                    authoritative = True
         except Exception as e:
             if logger:
                 logger.debug(f"MacWindow _detect_title_bar_height_via_ax failed: {e}")
 
-        self._ax_tb_cache = (*cache_key, tb)
-        return tb
+        if authoritative:
+            self._ax_tb_cache = (*cache_key, tb)
+            if self.hwnd:
+                self._last_known_tb[self.hwnd] = tb
+            return tb
+        return self._last_known_tb.get(self.hwnd, 0)
 
     def get_abs_cords(self, x, y):
         """Convert game-relative coordinates to screen coordinates."""

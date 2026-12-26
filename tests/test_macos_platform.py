@@ -610,7 +610,8 @@ class TestMacTitleBar(unittest.TestCase):
             }
             return True, mapping[val]
 
-        with patch.object(app_svc, 'AXUIElementCreateApplication', return_value=fake_app), \
+        with patch.object(window, '_get_display_aspect_ratios', return_value=[]), \
+                patch.object(app_svc, 'AXUIElementCreateApplication', return_value=fake_app), \
                 patch.object(app_svc, 'AXUIElementCopyAttributeValue', side_effect=fake_copy_attr), \
                 patch.object(app_svc, 'AXValueGetValue', side_effect=fake_get_value):
             # Non-16:9 / non-16:10 windowed size (756x523) falls back to AX -> 32pt
@@ -685,4 +686,60 @@ class TestMacTitleBar(unittest.TestCase):
             interaction._auto_activate()
         mock_window.bring_to_front.assert_called_once()
         self.assertGreaterEqual(mock_sleep.call_count, 2)
+
+    def test_mac_window_title_bar_uses_display_ratio_and_survives_ax_failure(self):
+        import ApplicationServices as app_svc
+
+        window = MacWindow(Mock(), title="Game")
+        window.hwnd = 1404
+        window.game_pid = 84195
+
+        with patch.object(window, '_get_display_aspect_ratios', return_value=[1512 / 982]):
+            self.assertEqual(window._calculate_title_bar_height(756, 523), 32)
+            self.assertEqual(window._last_known_tb[1404], 32)
+            self.assertEqual(window._calculate_title_bar_height(1512, 982), 0)
+
+        fake_app = object()
+
+        def broken_copy_attr(elem, attr, _out):
+            if elem is fake_app and attr == app_svc.kAXWindowsAttribute:
+                return 0, [fake_app]
+            if elem is fake_app and attr == app_svc.kAXRoleAttribute:
+                return 0, 'AXApplication'
+            return -25205, None
+
+        with patch.object(window, '_get_display_aspect_ratios', return_value=[]), \
+                patch.object(app_svc, 'AXUIElementCreateApplication', return_value=fake_app), \
+                patch.object(app_svc, 'AXUIElementCopyAttributeValue', side_effect=broken_copy_attr):
+            self.assertEqual(window._detect_title_bar_height_via_ax(756, 523), 32)
+            self.assertNotEqual(window._ax_tb_cache[:3], (1404, 756, 523))
+
+    def test_mac_interaction_carries_held_modifier_flags_on_click(self):
+        from ok.device.interaction_methods import mac_interaction as mi
+
+        mock_capture = Mock(mac_window=Mock(exists=True, is_frontmost=Mock(return_value=True)))
+        mock_capture.get_abs_cords.return_value = (100, 100)
+        interaction = MacInteraction(mock_capture)
+
+        mock_quartz = Mock()
+        mock_quartz.CGEventGetFlags.return_value = 0
+        mock_quartz.CGEventCreateKeyboardEvent.side_effect = lambda *_a: object()
+        mock_quartz.CGEventCreateMouseEvent.side_effect = lambda *_a: object()
+        mock_quartz.kCGHIDEventTap = 0
+        mock_quartz.kCGSessionEventTap = 1
+        mock_quartz.kCGEventMouseMoved = 5
+        mock_quartz.kCGEventLeftMouseDown = 1
+        mock_quartz.kCGEventLeftMouseUp = 2
+        mock_quartz.kCGMouseButtonLeft = 0
+
+        with patch.object(mi, 'Quartz', mock_quartz), \
+                patch.object(mi, '_has_accessibility_permissions', return_value=True), \
+                patch.object(mi.time, 'sleep'):
+            interaction.send_key_down('alt')
+            interaction.click(100, 100)
+            interaction.send_key_up('alt')
+
+        alt_flag = mi.MODIFIER_FLAGS['alt']
+        self.assertTrue(any((call.args[1] & alt_flag) != 0 for call in mock_quartz.CGEventSetFlags.call_args_list))
+        self.assertEqual(interaction._held_modifiers, set())
 
