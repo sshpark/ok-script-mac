@@ -743,3 +743,59 @@ class TestMacTitleBar(unittest.TestCase):
         self.assertTrue(any((call.args[1] & alt_flag) != 0 for call in mock_quartz.CGEventSetFlags.call_args_list))
         self.assertEqual(interaction._held_modifiers, set())
 
+    def test_allowed_ratio_accepts_windowed_1512x982_while_preserving_out_of_ratio(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from ok.core.start_controller import StartController
+        from ok.task.TaskExecutor import TaskExecutor
+        from ok.task.task import ExecutorOperation
+        from ok.util.collection import parse_ratio
+        import ok.core.start_controller as sc_mod
+
+        executor = TaskExecutor.__new__(TaskExecutor)
+        executor.current_job = None
+        executor.device_manager = Mock()
+
+        ctrl = StartController.__new__(StartController)
+        ctrl.config = {
+            'supported_resolution': {
+                'ratio': ['16:9', '16:10'],
+                'allowed_ratio': ['1512:982'],
+                'resize_to': [(1920, 1080), (1280, 800)],
+                'min_size': (1280, 720),
+            }
+        }
+        ctrl.tr = lambda s: s
+
+        mac_window = Mock()
+        fake_dm = SimpleNamespace(
+            capture_method=SimpleNamespace(mac_window=mac_window),
+            supported_ratio=parse_ratio(['16:9', '16:10']),
+        )
+        fake_og = SimpleNamespace(device_manager=fake_dm, executor=executor, global_config=Mock())
+
+        with patch.object(sc_mod, 'og', fake_og), \
+                patch.object(sc_mod, 'alert_error') as mock_alert:
+            # 1) Windowed 1512x982 (1.54:1) passes check_resolution without resize/alert
+            frame_win = np.zeros((982, 1512, 3), dtype=np.uint8)
+            self.assertIsNone(ctrl.check_resolution(frame=frame_win))
+            mac_window.try_resize_to.assert_not_called()
+            mock_alert.assert_not_called()
+
+            # 2) Fullscreen 3024x1898 (16:10) and 1920x1080 (16:9) still pass unchanged
+            frame_fs = np.zeros((1898, 3024, 3), dtype=np.uint8)
+            self.assertIsNone(ctrl.check_resolution(frame=frame_fs))
+            frame_16_9 = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            self.assertIsNone(ctrl.check_resolution(frame=frame_16_9))
+            mock_alert.assert_not_called()
+
+        # 3) out_of_ratio() remains True for 1512x982 (preserving tall-window scaling/variance)
+        #    and False for fullscreen 3024x1898 & 1920x1080.
+        op = ExecutorOperation.__new__(ExecutorOperation)
+        for w, h, expected_oor in ((1512, 982, True), (3024, 1898, False), (1920, 1080, False)):
+            op._executor = SimpleNamespace(
+                method=SimpleNamespace(width=w, height=h),
+                device_manager=fake_dm,
+            )
+            self.assertEqual(op.out_of_ratio(), expected_oor, f"{w}x{h}")
+

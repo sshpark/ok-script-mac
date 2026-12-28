@@ -641,16 +641,22 @@ class StartController:
         supported_resolution = self.config.get(
             'supported_resolution', {})
         supported_ratio = supported_resolution.get('ratio')
+        allowed_ratio = supported_resolution.get('allowed_ratio')
         min_size = supported_resolution.get('min_size')
         resize_to = supported_resolution.get('resize_to')
         force_ratio = supported_resolution.get('force_ratio')
+        check_ratio = supported_ratio
+        if supported_ratio and allowed_ratio:
+            base_ratios = list(supported_ratio) if isinstance(supported_ratio, (list, tuple)) else [supported_ratio]
+            extra_ratios = list(allowed_ratio) if isinstance(allowed_ratio, (list, tuple)) else [allowed_ratio]
+            check_ratio = base_ratios + extra_ratios
         capture_method = og.device_manager.capture_method
         is_windows_capture = isinstance(capture_method, BaseWindowsCaptureMethod)
         auto_resize_enabled = (
             not is_windows_capture
             or og.global_config.get_config('Basic Options').get('Auto Resize Game Window', True)
         )
-        supported, resolution = og.executor.check_frame_and_resolution(supported_ratio, min_size, frame=frame)
+        supported, resolution = og.executor.check_frame_and_resolution(check_ratio, min_size, frame=frame)
         if not supported:
             resize_success = False
             if resize_to and auto_resize_enabled:
