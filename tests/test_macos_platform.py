@@ -135,24 +135,7 @@ class TestMacInteraction(unittest.TestCase):
             post_event.assert_called_once()
 
     def test_send_key_a_and_f2(self):
-        mock_capture = Mock()
-        mock_capture.mac_window = Mock(exists=True, is_frontmost=Mock(return_value=True))
-        interaction = MacInteraction(mock_capture)
-
-        with patch('Quartz.CGEventCreateKeyboardEvent', return_value=Mock()) as mock_create_event, \
-             patch('Quartz.CGEventPost') as mock_post_event, \
-             patch.object(interaction, '_ensure_permissions', return_value=True):
-            # 'a' has keycode 0, must NOT be ignored
-            interaction.send_key('a')
-            mock_create_event.assert_any_call(None, 0, True)
-            mock_create_event.assert_any_call(None, 0, False)
-
-            # 'f2' has keycode 120
-            interaction.send_key('f2')
-            mock_create_event.assert_any_call(None, 120, True)
-            mock_create_event.assert_any_call(None, 120, False)
-
-    def test_send_key_combo_fn_f2(self):
+        from ok.device.interaction_methods import mac_interaction as mi
         mock_capture = Mock()
         mock_capture.mac_window = Mock(exists=True, is_frontmost=Mock(return_value=True))
         interaction = MacInteraction(mock_capture)
@@ -160,19 +143,61 @@ class TestMacInteraction(unittest.TestCase):
         mock_event = Mock()
         with patch('Quartz.CGEventCreateKeyboardEvent', return_value=mock_event) as mock_create_event, \
              patch('Quartz.CGEventSetFlags') as mock_set_flags, \
-             patch('Quartz.CGEventGetFlags', return_value=0), \
              patch('Quartz.CGEventPost'), \
              patch.object(interaction, '_ensure_permissions', return_value=True):
-            # 'fn+f2': fn (keycode 63), f2 (keycode 120)
-            interaction.send_key('fn+f2')
-            # Check fn pressed & released (63)
-            mock_create_event.assert_any_call(None, 63, True)
-            mock_create_event.assert_any_call(None, 63, False)
-            # Check f2 pressed & released (120)
+            # 'a' has keycode 0, must NOT be ignored and must clear modifier flags
+            interaction.send_key('a')
+            mock_create_event.assert_any_call(None, 0, True)
+            mock_create_event.assert_any_call(None, 0, False)
+            a_flags = [c.args[1] for c in mock_set_flags.call_args_list]
+            self.assertEqual(a_flags, [0, 0])
+
+            mock_set_flags.reset_mock()
+            # 'f2' has keycode 120 and carries SecondaryFn
+            interaction.send_key('f2')
             mock_create_event.assert_any_call(None, 120, True)
             mock_create_event.assert_any_call(None, 120, False)
-            # Check that SecondaryFn flag was set
-            mock_set_flags.assert_called()
+            f2_flags = [c.args[1] for c in mock_set_flags.call_args_list]
+            self.assertEqual(f2_flags, [mi.MODIFIER_FLAGS['fn'], mi.MODIFIER_FLAGS['fn']])
+
+    def test_send_key_combo_fn_f2(self):
+        from ok.device.interaction_methods import mac_interaction as mi
+        mock_capture = Mock()
+        mock_capture.mac_window = Mock(exists=True, is_frontmost=Mock(return_value=True))
+        interaction = MacInteraction(mock_capture)
+
+        mock_event = Mock()
+        with patch('Quartz.CGEventCreateKeyboardEvent', return_value=mock_event) as mock_create_event, \
+             patch('Quartz.CGEventSetFlags') as mock_set_flags, \
+             patch('Quartz.CGEventGetFlags', return_value=mi.MODIFIER_FLAGS['fn']), \
+             patch('Quartz.CGEventPost'), \
+             patch.object(interaction, '_ensure_permissions', return_value=True):
+            # 'fn+f2': must NOT emit physical fn (keycode 63); apply SecondaryFn flag to f2 (120)
+            interaction.send_key('fn+f2')
+            created_keycodes = [c.args[1] for c in mock_create_event.call_args_list]
+            self.assertNotIn(63, created_keycodes)
+            self.assertEqual(created_keycodes, [120, 120])
+            self.assertEqual(
+                [c.args[1] for c in mock_set_flags.call_args_list],
+                [mi.MODIFIER_FLAGS['fn'], mi.MODIFIER_FLAGS['fn']],
+            )
+
+            # Subsequent 'q' (keycode 12) must explicitly clear SecondaryFn so macOS won't open Quick Note
+            mock_create_event.reset_mock()
+            mock_set_flags.reset_mock()
+            interaction.send_key('q')
+            self.assertEqual([c.args[1] for c in mock_create_event.call_args_list], [12, 12])
+            self.assertEqual([c.args[1] for c in mock_set_flags.call_args_list], [0, 0])
+
+            # Non-fn combo 'ctrl+c' still presses/releases physical ctrl (59) and flags c (8)
+            mock_create_event.reset_mock()
+            mock_set_flags.reset_mock()
+            interaction.send_key('ctrl+c')
+            self.assertEqual([c.args[1] for c in mock_create_event.call_args_list], [59, 8, 8, 59])
+            self.assertEqual(
+                [c.args[1] for c in mock_set_flags.call_args_list],
+                [0, mi.MODIFIER_FLAGS['ctrl'], mi.MODIFIER_FLAGS['ctrl'], 0],
+            )
 
 
 class TestCursorHelpers(unittest.TestCase):

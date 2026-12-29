@@ -232,14 +232,14 @@ class MacInteraction(BaseInteraction):
             event = Quartz.CGEventCreateKeyboardEvent(None, key_code, is_down)
             if not event:
                 return
-            # macOS F1-F12 keys always carry SecondaryFn flag; combine with extra flags
-            flags = Quartz.CGEventGetFlags(event)
+            # Build explicit modifier flags instead of inheriting stale HID flags
+            # (e.g. SecondaryFn latched in the global event state would turn 'q'
+            # into macOS Fn+Q Quick Note). F1-F12 keys still carry SecondaryFn.
             is_fn_key = (122 >= key_code >= 96) or key_code in (109, 103, 111, 105, 107, 113, 106)
-            combined_flags = flags | extra_flags
+            target_flags = extra_flags | self._held_modifier_flags()
             if is_fn_key and ('fn' in MODIFIER_FLAGS):
-                combined_flags |= MODIFIER_FLAGS['fn']
-            if combined_flags != flags:
-                Quartz.CGEventSetFlags(event, combined_flags)
+                target_flags |= MODIFIER_FLAGS['fn']
+            Quartz.CGEventSetFlags(event, target_flags)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         except Exception as e:
             logger.error(f"MacInteraction _send_single_key: {key} -> {key_code}", e)
@@ -251,22 +251,32 @@ class MacInteraction(BaseInteraction):
         if not keys:
             return
         if len(keys) == 1:
+            if keys[0] == 'fn':
+                return
             self._send_single_key(keys[0], is_down=True)
             time.sleep(down_time)
             self._send_single_key(keys[0], is_down=False)
         else:
-            # Combo keys (e.g. 'fn+f2'): press modifiers in order, then main key with flags
+            # Combo keys (e.g. 'fn+f2', 'ctrl+c'):
+            # Apply modifier flag masks to the main key; never emit synthetic physical
+            # 'fn' (keycode 63) keydown/keyup events because posting keycode 63 to
+            # kCGHIDEventTap latches SecondaryFn in macOS global HID state and causes
+            # subsequent 'q' presses to trigger Quick Note (Fn+Q).
             modifiers = keys[:-1]
             main_key = keys[-1]
             flag_mask = 0
+            physical_modifiers = []
             for m in modifiers:
                 if m in MODIFIER_FLAGS:
                     flag_mask |= MODIFIER_FLAGS[m]
+                if m != 'fn':
+                    physical_modifiers.append(m)
+            for m in physical_modifiers:
                 self._send_single_key(m, is_down=True)
             self._send_single_key(main_key, is_down=True, extra_flags=flag_mask)
             time.sleep(down_time)
             self._send_single_key(main_key, is_down=False, extra_flags=flag_mask)
-            for m in reversed(modifiers):
+            for m in reversed(physical_modifiers):
                 self._send_single_key(m, is_down=False)
 
     def send_key_down(self, key):
@@ -275,12 +285,16 @@ class MacInteraction(BaseInteraction):
         for k in keys:
             if k in MODIFIER_FLAGS:
                 self._held_modifiers.add(k)
+            if k == 'fn':
+                continue
             self._send_single_key(k, is_down=True, extra_flags=self._held_modifier_flags())
 
     def send_key_up(self, key):
         keys = self._parse_keys(key)
         for k in reversed(keys):
             self._held_modifiers.discard(k)
+            if k == 'fn':
+                continue
             self._send_single_key(k, is_down=False, extra_flags=self._held_modifier_flags())
 
     def move(self, x, y, down_btn=0):
