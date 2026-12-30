@@ -462,14 +462,14 @@ class MacInteraction(BaseInteraction):
                 None, Quartz.kCGEventMouseMoved, (abs_x, abs_y), 0
             )
             Quartz.CGEventPost(Quartz.kCGSessionEventTap, move_event)
+            time.sleep(0.05)
 
-            # Scroll wheel event
-            wheel_event = Quartz.CGEventCreateMouseEvent(
-                None, Quartz.kCGEventScrollWheel, (abs_x, abs_y), 0
+            # Scroll wheel event (CGEventCreateMouseEvent returns None for scroll wheel)
+            wheel_event = Quartz.CGEventCreateScrollWheelEvent(
+                None, Quartz.kCGScrollEventUnitLine, 1, int(scroll_amount)
             )
-            # kCGScrollWheelEventDeltaAxis1 = 0
-            wheel_event.setIntegerValueForField_(20, scroll_amount * 10)
-            Quartz.CGEventPost(Quartz.kCGSessionEventTap, wheel_event)
+            if wheel_event:
+                Quartz.CGEventPost(Quartz.kCGSessionEventTap, wheel_event)
         except Exception as e:
             logger.error(f"MacInteraction scroll: {x},{y} amount={scroll_amount}", e)
 

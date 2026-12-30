@@ -768,6 +768,43 @@ class TestMacTitleBar(unittest.TestCase):
         self.assertTrue(any((call.args[1] & alt_flag) != 0 for call in mock_quartz.CGEventSetFlags.call_args_list))
         self.assertEqual(interaction._held_modifiers, set())
 
+    def test_mac_window_and_base_task_hwnd_title(self):
+        from ok.task.task import BaseTask
+
+        window = MacWindow(Mock(), title="Game")
+        window.hwnds = [(1234, '鸣潮', 0, 0, 0, 0, 0, 0)]
+        self.assertEqual(window.hwnd_title, '鸣潮')
+
+        task = BaseTask.__new__(BaseTask)
+        task._executor = Mock(device_manager=Mock(hwnd_window=None, mac_window=window))
+        self.assertEqual(task.hwnd_title, '鸣潮')
+
+    def test_mac_interaction_scroll_uses_scroll_wheel_event(self):
+        from ok.device.interaction_methods import mac_interaction as mi
+
+        mock_capture = Mock(mac_window=Mock(exists=True, is_frontmost=Mock(return_value=True)))
+        mock_capture.get_abs_cords.return_value = (756, 343)
+        interaction = MacInteraction(mock_capture)
+
+        move_event = object()
+        wheel_event = object()
+        mock_quartz = Mock()
+        mock_quartz.CGEventCreateMouseEvent.return_value = move_event
+        mock_quartz.CGEventCreateScrollWheelEvent.return_value = wheel_event
+        mock_quartz.kCGEventMouseMoved = 5
+        mock_quartz.kCGScrollEventUnitLine = 1
+        mock_quartz.kCGSessionEventTap = 1
+
+        with patch.object(mi, 'Quartz', mock_quartz), \
+                patch.object(mi, '_has_accessibility_permissions', return_value=True), \
+                patch.object(mi.time, 'sleep'):
+            interaction.scroll(756, 343, -6)
+
+        mock_quartz.CGEventCreateScrollWheelEvent.assert_called_once_with(None, 1, 1, -6)
+        self.assertEqual(mock_quartz.CGEventPost.call_count, 2)
+        self.assertIs(mock_quartz.CGEventPost.call_args_list[0].args[1], move_event)
+        self.assertIs(mock_quartz.CGEventPost.call_args_list[1].args[1], wheel_event)
+
     def test_allowed_ratio_accepts_windowed_1512x982_while_preserving_out_of_ratio(self):
         import numpy as np
         from types import SimpleNamespace

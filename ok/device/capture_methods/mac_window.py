@@ -95,6 +95,10 @@ class MacWindow:
         self.thread.daemon = True
         self.thread.start()
 
+    @property
+    def hwnd_title(self):
+        return self.hwnds[0][1] if self.hwnds else ""
+
     def update_window(self, title, exe_name, frame_width, frame_height, player_id=-1,
                       hwnd_class=None, top_hwnd_class=None):
         self.player_id = player_id

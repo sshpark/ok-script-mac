@@ -1418,8 +1418,10 @@ class BaseTask(OCR):
     def hwnd_title(self):
         if self.executor.device_manager.hwnd_window:
             return self.executor.device_manager.hwnd_window.hwnd_title
-        else:
-            return ""
+        mac_window = getattr(self.executor.device_manager, 'mac_window', None)
+        if mac_window:
+            return getattr(mac_window, 'hwnd_title', '')
+        return ""
 
     def run(self) -> Any:
         pass
